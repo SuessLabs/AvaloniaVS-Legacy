@@ -135,38 +135,35 @@
       <Control />
     </DockPanel>
 
-    <AdornerDecorator>
-      <Grid x:Name="mainGrid" UseLayoutRounding="True">
-        <Grid.RowDefinitions>
-          <RowDefinition x:Name="previewRow" />
-          <RowDefinition Height="Auto" />
-          <RowDefinition x:Name="codeRow" />
-        </Grid.RowDefinitions>
+    <Grid x:Name="mainGrid" UseLayoutRounding="True">
+      <Grid.RowDefinitions>
+        <RowDefinition x:Name="previewRow" />
+        <RowDefinition Height="Auto" />
+        <RowDefinition x:Name="codeRow" />
+      </Grid.RowDefinitions>
 
-        <views:GridLines Grid.RowSpan="3"
-                         Grid.ColumnSpan="3"
-                         Margin="0,0,0,5" />
+      <views:GridLines Grid.RowSpan="3"
+                       Grid.ColumnSpan="3"
+                       Margin="0,0,0,5" />
 
-        <local:AvaloniaPreviewer x:Name="previewer"
-                                 Grid.Column="2"
-                                 SizeChanged="Preview_SizeChanged" />
+      <local:AvaloniaPreviewer x:Name="previewer"
+                               Grid.Column="2"
+                               SizeChanged="Preview_SizeChanged" />
 
-        <GridSplitter x:Name="splitter"
-                      Grid.Row="1"
-                      Grid.Column="1"
-                      Height="5"
-                      HorizontalAlignment="Stretch"
-                      VerticalAlignment="Stretch"
-                      ResizeBehavior="PreviousAndNext"
-                      ResizeDirection="Rows"
-                      ShowsPreview="True"
-                      Background="{DynamicResource VsBrush.PanelSeparator}" />
+      <GridSplitter x:Name="splitter"
+                    Grid.Row="1"
+                    Grid.Column="1"
+                    Height="5"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch"
+                    ResizeBehavior="PreviousAndNext"
+                    ResizeDirection="Rows"
+                    Background="{DynamicResource VsBrush.PanelSeparator}" />
 
-        <Decorator Name="editorHost"
-                   Grid.Row="2"
-                   Grid.Column="0" />
-      </Grid>
-    </AdornerDecorator>
+      <Decorator Name="editorHost"
+                 Grid.Row="2"
+                 Grid.Column="0" />
+    </Grid>
   </DockPanel>
 
 </UserControl>
