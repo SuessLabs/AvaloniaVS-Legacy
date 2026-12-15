@@ -22,7 +22,9 @@ namespace AvaloniaVS.IntelliSense
         private readonly ITextStructureNavigator _navigator;
         private readonly string _projectName;
         private readonly string _path;
-        private PreviewerProcess _process;
+        private readonly ITableManager _tableManager;
+
+        private bool _disposed;
         private ExceptionDetails _error;
         private TagSpan<IErrorTag> _tagSpan;
         private ITableDataSink _sink;
@@ -37,8 +39,8 @@ namespace AvaloniaVS.IntelliSense
 
             _buffer = buffer;
             _navigator = navigator;
-            _process = process;
-            _process.ErrorChanged += HandleErrorChanged;
+            Process = process;
+            Process.ErrorChanged += HandleErrorChanged;
             _error = process.Error;
 
             // Get the document path and containing project name.
@@ -47,8 +49,8 @@ namespace AvaloniaVS.IntelliSense
             _projectName = GetProject(_path)?.Name;
 
             // Register ourselves with the error list.
-            var tableManager = tableManagerProvider.GetTableManager(StandardTables.ErrorsTable);
-            tableManager.AddSource(this,
+            _tableManager = tableManagerProvider.GetTableManager(StandardTables.ErrorsTable);
+            _tableManager.AddSource(this,
                 StandardTableColumnDefinitions.Column,
                 StandardTableColumnDefinitions.DocumentName,
                 StandardTableColumnDefinitions.ErrorSeverity,
@@ -62,16 +64,20 @@ namespace AvaloniaVS.IntelliSense
 
         public event EventHandler Disposed;
         public event EventHandler<SnapshotSpanEventArgs> TagsChanged;
+        internal PreviewerProcess Process { get; }
 
         public void Dispose()
         {
-            _sink?.RemoveAllEntries();
-
-            if (_process != null)
+            if (_disposed)
             {
-                _process.ErrorChanged -= HandleErrorChanged;
+                return;
             }
 
+            _disposed = true;
+            Process.ErrorChanged -= HandleErrorChanged;
+            _sink?.RemoveAllEntries();
+            _tableManager.RemoveSource(this);
+            _sink = null;
             Disposed?.Invoke(this, EventArgs.Empty);
         }
 
@@ -140,7 +146,7 @@ namespace AvaloniaVS.IntelliSense
 
         private void HandleErrorChanged(object sender, EventArgs e)
         {
-            var error = _process.Error;
+            var error = Process.Error;
             _tagSpan = default;
             if (error is not null)
             {

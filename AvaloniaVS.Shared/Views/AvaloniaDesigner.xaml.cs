@@ -13,6 +13,7 @@ using System.Windows.Media.Imaging;
 using Avalonia.Ide.CompletionEngine;
 using Avalonia.Ide.CompletionEngine.AssemblyMetadata;
 using Avalonia.Ide.CompletionEngine.DnlibMetadataProvider;
+using AvaloniaVS.IntelliSense;
 using AvaloniaVS.Models;
 using AvaloniaVS.Services;
 using AvaloniaVS.Shared.Services;
@@ -101,7 +102,7 @@ namespace AvaloniaVS.Views
         private AvaloniaDesignerView _unPausedView;
         private bool _buildRequired;
         private bool _firstFrame = true;
-        private readonly Throttle<double> _previewResizethrottle;
+        private readonly Throttle<Size> _previewResizeThrottle;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="AvaloniaDesigner"/> class.
@@ -111,7 +112,7 @@ namespace AvaloniaVS.Views
             InitializeComponent();
 
             _throttle = new Throttle<string>(TimeSpan.FromMilliseconds(300), UpdateXaml);
-            _previewResizethrottle = new(TimeSpan.FromMilliseconds(500), UpdateScaling);
+            _previewResizeThrottle = new(TimeSpan.FromMilliseconds(500), _ => UpdateZoom());
             Process = new PreviewerProcess();
             Process.ErrorChanged += ErrorChanged;
             Process.FrameReceived += FrameReceived;
@@ -317,6 +318,11 @@ namespace AvaloniaVS.Views
         /// </summary>
         public void Dispose()
         {
+            if (_disposed)
+            {
+                return;
+            }
+
             _disposed = true;
 
             if (_editor?.TextView.TextBuffer is ITextBuffer2 oldBuffer)
@@ -324,14 +330,34 @@ namespace AvaloniaVS.Views
                 oldBuffer.ChangedOnBackground -= TextChanged;
             }
 
-            if (_editor?.IsClosed == false)
+            Process.ErrorChanged -= ErrorChanged;
+            Process.FrameReceived -= FrameReceived;
+            Process.ProcessExited -= ProcessExited;
+            _throttle.Dispose();
+            _previewResizeThrottle.Dispose();
+
+            if (_editor != null)
             {
-                _editor.Close();
+                var bufferProperties = _editor.TextView.TextBuffer.Properties;
+                if (bufferProperties.TryGetProperty<PreviewerProcess>(typeof(PreviewerProcess), out var process) &&
+                    ReferenceEquals(process, Process))
+                {
+                    bufferProperties.RemoveProperty(typeof(PreviewerProcess));
+                }
+
+                if (bufferProperties.TryGetProperty<XamlErrorTagger>(typeof(XamlErrorTagger), out var tagger) &&
+                    ReferenceEquals(tagger.Process, Process))
+                {
+                    tagger.Dispose();
+                }
+
+                _editor.TextView.Properties.RemoveProperty(typeof(AvaloniaDesigner));
+                if (!_editor.IsClosed)
+                {
+                    _editor.Close();
+                }
             }
 
-            Process.FrameReceived -= FrameReceived;
-
-            _throttle.Dispose();
             previewer.Dispose();
             Process.Dispose();
         }
@@ -453,7 +479,7 @@ namespace AvaloniaVS.Views
 
         private async Task StartStopProcessAsync()
         {
-            if (!_isStarted)
+            if (_disposed || !_isStarted)
             {
                 return;
             }
@@ -493,27 +519,23 @@ namespace AvaloniaVS.Views
                 bitmap = Process.Bitmap;
             }
 
-            if (bitmap is not null && zoomLevel.StartsWith("Fit All", StringComparison.OrdinalIgnoreCase) == true)
+            var fitAll = zoomLevel.StartsWith("Fit All", StringComparison.OrdinalIgnoreCase);
+            var fitWidth = zoomLevel.StartsWith("Fit to Width", StringComparison.OrdinalIgnoreCase);
+            if (bitmap != null && (fitAll || fitWidth))
             {
-                var processScaling = Process.Scaling;
                 var viewportSize = previewer.GetViewportSize(10);
-                double x = viewportSize.Width / (bitmap.Width / processScaling);
-                double y = viewportSize.Height / (bitmap.Height / processScaling);
+                var fit = viewportSize.Width / bitmap.Width;
+                if (fitAll)
+                {
+                    fit = Math.Min(fit, viewportSize.Height / bitmap.Height);
+                }
 
-                scaling = Math.Round(Math.Min(x, y), 2, MidpointRounding.ToEven);
-
-                return true;
-            }
-            else if (bitmap is not null && zoomLevel.StartsWith("Fit to Width", StringComparison.OrdinalIgnoreCase) == true)
-            {
-                var processScaling = Process.Scaling;
-                var viewportSize = previewer.GetViewportSize(10);
-                double x = viewportSize.Width / (bitmap.Width / processScaling);
-                //double y = viewportSize.Height / (bitmap.Height / processScaling);
-
-                scaling = Math.Round(x, 2, MidpointRounding.ToEven);
-
-                return true;
+                var fittedScaling = Math.Round(fit * Process.Scaling, 2, MidpointRounding.ToEven);
+                if (fittedScaling > 0 && !double.IsInfinity(fittedScaling))
+                {
+                    scaling = fittedScaling;
+                    return true;
+                }
             }
             else if (double.TryParse(ZoomLevel.TrimEnd('%'), NumberStyles.Number, CultureInfo.InvariantCulture, out double zoomPercent)
                      && zoomPercent > 0 && zoomPercent <= 1000)
@@ -527,6 +549,11 @@ namespace AvaloniaVS.Views
 
         private async Task StartProcessAsync()
         {
+            if (_disposed)
+            {
+                return;
+            }
+
             Log.Logger.Verbose("Started AvaloniaDesigner.StartProcessAsync()");
 
             ShowPreview();
@@ -544,7 +571,7 @@ namespace AvaloniaVS.Views
                 {
                     await _startingProcess.WaitAsync();
 
-                    if (!IsPaused)
+                    if (!_disposed && !IsPaused)
                     {
                         await Process.SetScalingAsync(VisualTreeHelper.GetDpi(this).DpiScaleX * _scaling);
                         await Process.StartAsync(assemblyPath, executablePath, hostAppPath, (bool)isNetFx);
@@ -695,44 +722,46 @@ namespace AvaloniaVS.Views
 
         private async void ErrorChanged(object sender, EventArgs e)
         {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            if (_disposed)
+            {
+                return;
+            }
+
             if (Process.Bitmap == null || Process.Error != null)
             {
-                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-
                 ShowError("Invalid Markup", "Check the Error List for more information.");
             }
-            else if (Process.Error == null)
+            else
             {
-                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-
                 ShowPreview();
             }
         }
 
-        private async void FrameReceived(object sender, EventArgs e)
+        private void FrameReceived(object sender, EventArgs e)
         {
-            if (Process.Bitmap != null && Process.Error == null)
+            if (!_disposed && Process.Bitmap != null && Process.Error == null)
             {
                 if (_firstFrame)
                 {
                     _firstFrame = false;
-                    if (TryProcessZoomLevelValue(out var scaling))
-                    {
-                        UpdateScaling(scaling);
-                    }
+                    UpdateZoom();
                 }
-                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
                 ShowPreview();
             }
         }
 
         private async void ProcessExited(object sender, EventArgs e)
         {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            if (_disposed)
+            {
+                return;
+            }
+
             _firstFrame = true;
             if (!IsPaused)
             {
-                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-
                 ShowError(
                     "Process Exited",
                     "The previewer process exited unexpectedly. See the output window for more information.");
@@ -779,6 +808,7 @@ namespace AvaloniaVS.Views
                     mainGrid.ColumnDefinitions.Clear();
                     splitter.Height = 5;
                     splitter.Width = double.NaN;
+                    splitter.ResizeDirection = GridResizeDirection.Rows;
                 }
             }
 
@@ -792,6 +822,7 @@ namespace AvaloniaVS.Views
                     mainGrid.RowDefinitions.Clear();
                     splitter.Width = 5;
                     splitter.Height = double.NaN;
+                    splitter.ResizeDirection = GridResizeDirection.Columns;
                 }
             }
 
@@ -901,9 +932,17 @@ namespace AvaloniaVS.Views
 
         private static void HandleZoomLevelChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
-            if (d is AvaloniaDesigner designer && designer.TryProcessZoomLevelValue(out double scaling))
+            if (d is AvaloniaDesigner designer)
             {
-                designer.UpdateScaling(scaling);
+                designer.UpdateZoom();
+            }
+        }
+
+        private void UpdateZoom()
+        {
+            if (!_disposed && TryProcessZoomLevelValue(out var scaling))
+            {
+                UpdateScaling(scaling);
             }
         }
 
@@ -943,9 +982,9 @@ namespace AvaloniaVS.Views
 
         private void Preview_SizeChanged(object sender, SizeChangedEventArgs e)
         {
-            if (TryProcessZoomLevelValue(out double scaling))
+            if (!_disposed)
             {
-                _previewResizethrottle.Queue(scaling);
+                _previewResizeThrottle?.Queue(e.NewSize);
             }
         }
     }

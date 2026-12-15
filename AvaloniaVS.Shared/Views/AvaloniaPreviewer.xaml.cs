@@ -81,7 +81,7 @@ namespace AvaloniaVS.Views
         public void Dispose()
         {
             Process = null;
-            Update(null);
+            preview.Source = null;
         }
 
         protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi) => Update(_process?.Bitmap);
@@ -130,6 +130,10 @@ namespace AvaloniaVS.Views
         private async void Update(object sender, EventArgs e)
         {
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            if (_process == null || !ReferenceEquals(sender, _process))
+            {
+                return;
+            }
 
             try
             {

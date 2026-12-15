@@ -121,6 +121,23 @@ namespace AvaloniaVS.Shared.Views
 
         protected override void Dispose(bool disposing)
         {
+            if (disposing)
+            {
+                _textEditorHost.CodeWindowCreated -= EditorHostCodeWindowCreated;
+                if (_buildEvents != null)
+                {
+                    _buildEvents.OnBuildBegin -= HandleBuildBegin;
+                    _buildEvents.OnBuildDone -= HandleBuildDone;
+                    _buildEvents = null;
+                }
+
+                if (_dteEvents != null)
+                {
+                    _dteEvents.ModeChanged -= HandleModeChanged;
+                    _dteEvents = null;
+                }
+            }
+
             base.Dispose(disposing);
 
             var tm = GetService(typeof(SVsTextManager)) as IVsTextManager;
